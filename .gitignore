@@ -1,15 +1,18 @@
 .vs/
-**/Debug/
-**/Release/
+**/.vs/
+Debug/
+Release/
 x64/
 x86/
+**/Debug/
+**/Release/
 
 *.obj
 *.pdb
 *.ilk
-*.exe
-*.dll
 *.tlog
-*.pch
+*.exe
 *.idb
 *.ipch
+*.pch
+*.binlog
