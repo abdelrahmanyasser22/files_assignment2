@@ -1,6 +1,0 @@
-﻿  index.cpp
-C:\files_assignment2\files\index.cpp(10,15): warning C4244: 'initializing': conversion from 'std::streamoff' to 'int', possible loss of data
-  main.cpp
-  Source.cpp
-  Generating Code...
-  index.h.vcxproj -> C:\files_assignment2\files\x64\Debug\files.exe
