@@ -1,4 +1,5 @@
-#include "Index.h"
+#include "TreeOperations.h"
+#include <utility>
 #include <iostream>
 #include <stdexcept>
 using namespace std;
@@ -85,6 +86,96 @@ int allocateNode(fstream& file, int type) {
     writeNode(file, index, emptyNode(type));
     writeNode(file, 0, header);
     return index;
+}
+
+namespace {
+    using Record = pair<int, int>;
+    using Records = vector<Record>;
+
+    Records leafRecords(const Node& leaf) {
+        if (leaf[0] != LEAF) throw runtime_error("Expected a leaf");
+        Records records;
+        for (int i = 1; i <= 2 * CAPACITY && leaf[i] != -1; i += 2)
+            records.emplace_back(leaf[i], leaf[i + 1]);
+        return records;
+    }
+
+    Node makeLeaf(const Records& records, int first, int end) {
+        if (end - first > CAPACITY) throw runtime_error("Leaf overflow");
+        Node leaf = emptyNode(LEAF);
+        int slot = 1;
+        for (int i = first; i < end; ++i) {
+            leaf[slot++] = records[i].first;
+            leaf[slot++] = records[i].second;
+        }
+        return leaf;
+    }
+
+    bool redistribute(fstream& file, const vector<int>& path, Records& records) {
+        if (path.size() < 2) return false; // A root leaf has no siblings.
+        Node parent = readNode(file, path[path.size() - 2]);
+        int slot = 2;
+        while (slot <= 2 * CAPACITY && parent[slot] != path.back())
+            slot += 2;
+        if (slot > 2 * CAPACITY) throw runtime_error("Leaf missing from parent");
+
+        // Adjacent children are neighbors in the parent, not necessarily on disk.
+        for (int side : {-2, 2}) {
+            int adjacent = slot + side;
+            if (adjacent < 2 || adjacent > 2 * CAPACITY || parent[adjacent] == -1)
+                continue;
+            int siblingIndex = parent[adjacent];
+            Records sibling = leafRecords(readNode(file, siblingIndex));
+            if (sibling.size() == CAPACITY) continue;
+
+            if (side < 0) {
+                sibling.push_back(records.front());
+                records.erase(records.begin());
+            } else {
+                sibling.insert(sibling.begin(), records.back());
+                records.pop_back();
+            }
+            writeNode(file, siblingIndex, makeLeaf(sibling, 0, int(sibling.size())));
+            writeNode(file, path.back(), makeLeaf(records, 0, CAPACITY));
+            updateParents(file, path);
+            return true;
+        }
+        return false;
+    }
+}
+
+int InsertNewRecordAtIndex(string filename, int Key, int ByteOffset) {
+    if (Key == -1 || ByteOffset == -1) return -1;
+    fstream file(filename, ios::binary | ios::in | ios::out);
+    if (!file) throw runtime_error("Cannot open index");
+    if (nodeCount(file) <= ROOT) return -1;
+    if (readNode(file, ROOT)[0] == FREE && allocateNode(file) != ROOT)
+        return -1;
+
+    vector<int> path;
+    int index = findLeaf(file, Key, path);
+    if (index < ROOT) throw runtime_error("Missing leaf");
+    Records records = leafRecords(readNode(file, index));
+    auto pos = records.begin();
+    while (pos != records.end() && pos->first < Key) ++pos;
+    if (pos != records.end() && pos->first == Key) return -1; // Unique RecordID.
+    records.emplace(pos, Key, ByteOffset);
+
+    int count = int(records.size());
+    if (count <= CAPACITY) {
+        writeNode(file, index, makeLeaf(records, 0, count));
+        updateParents(file, path);
+        return index;
+    }
+
+    if (!redistribute(file, path, records)) {
+        // Keep both halves in memory until the full split chain fits.
+        Node left = makeLeaf(records, 0, count / 2);
+        Node right = makeLeaf(records, count / 2, count);
+        if (!splitLeafAndUpdate(file, path, left, right)) return -1;
+    }
+    // The inserted key may have moved to a sibling or a new child.
+    return findLeaf(file, Key, path);
 }
 
 void DisplayIndexFileContent(string filename) {
