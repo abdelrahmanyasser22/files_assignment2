@@ -11,8 +11,61 @@ static void verify(bool condition, int line) {
 }
 #define check(...) verify((__VA_ARGS__), __LINE__)
 
+// Exercise the public insertion function, including the node index it returns.
+static void testInsertion(const string& name) {
+    const int keys[] = {3, 7, 10, 24, 14, 19, 30, 15, 1, 5, 2,
+                        8, 9, 6, 4, 11, 12, 13, 17, 18, 16, 0};
+    const int offsets[] = {12, 24, 48, 60, 72, 84, 96, 108, 120, 132, 144,
+                           156, 168, 180, 192, 204, 216, 228, 240, 252, 264, 276};
+    const int leaves[] = {1, 1, 1, 1, 1, 3, 3, 3, 2, 2, 2,
+                          4, 4, 4, 2, 3, 3, 3, 5, 5, 5, 2};
+
+    for (int size : {9, 10}) {
+        CreateIndexFileFile(name, size);
+        for (int i = 0; i < 21; ++i) {
+            check(InsertNewRecordAtIndex(name, keys[i], offsets[i]) == leaves[i]);
+            if (keys[i] == 6) {
+                ifstream file(name, ios::binary);
+                check(readNode(file, 0)[1] == 5);
+                check(readNode(file, 2) == Node{0, 1, 120, 2, 144, 3, 12, 5, 132, -1, -1});
+                check(readNode(file, 4) == Node{0, 6, 180, 7, 24, 8, 156, 9, 168, 10, 48});
+            }
+        }
+        vector<Node> before;
+        {
+            ifstream file(name, ios::binary);
+            for (int j = 0; j < size; ++j) before.push_back(readNode(file, j));
+        }
+        int result = InsertNewRecordAtIndex(name, keys[21], offsets[21]);
+        ifstream file(name, ios::binary);
+        if (size == 9) {
+            check(result == -1);
+            for (int j = 0; j < size; ++j) check(readNode(file, j) == before[j]);
+            check(SearchARecord(name, 0) == -1);
+        } else {
+            check(result == leaves[21]);
+            check(readNode(file, 0)[1] == -1);
+            check(readNode(file, 1) == Node{1, 10, 8, 30, 9, -1, -1, -1, -1, -1, -1});
+            check(SearchARecord(name, 0) == 276);
+        }
+        for (int j = 0; j < 21; ++j) check(SearchARecord(name, keys[j]) == offsets[j]);
+    }
+
+    // No free nodes remain, but the right sibling can take the largest key.
+    CreateIndexFileFile(name, 4);
+    for (int k : {10, 20, 30, 40, 50, 60, 5, 15})
+        check(InsertNewRecordAtIndex(name, k, k * 2) != -1);
+    check(InsertNewRecordAtIndex(name, 25, 50) == 2);
+    check(SearchARecord(name, 30) == 60);
+    check(SearchARecord(name, 25) == 50);
+    check(InsertNewRecordAtIndex(name, 25, 99) == -1);
+    check(SearchARecord(name, 25) == 50);
+    cout << "Person 2 insertion and search passed.\n";
+}
+
 int main() try {
     const string name = "TreeOperations_scratch.bin";
+    testInsertion(name);
     vector<int> path;
 
     for (int size : {9, 10}) {
