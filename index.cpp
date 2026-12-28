@@ -1,32 +1,30 @@
 #include "TreeOperations.h"
 #include <iostream>
 #include <stdexcept>
-#include <utility>
 
 using namespace std;
 
-constexpr int ROW_BYTES = 11 * sizeof(int);
+const int NODE_BYTES = NODE_SIZE * sizeof(int);
 
 static int nodeCount(istream& file) {
     file.seekg(0, ios::end);
-
     int bytes = file.tellg();
 
-    if (bytes <= 0 || bytes % ROW_BYTES != 0) {
+    if (bytes <= 0 || bytes % NODE_BYTES != 0) {
         throw runtime_error("Invalid index file size");
     }
 
-    return bytes / ROW_BYTES;
+    return bytes / NODE_BYTES;
 }
 
-static void checkIndex(istream& file, int index) {
-    if (index < 0 || index >= nodeCount(file)) {
+static void checkIndex(istream& file, int nodeIndex) {
+    if (nodeIndex < 0 || nodeIndex >= nodeCount(file)) {
         throw out_of_range("Node outside index file");
     }
 }
 
 static void writeRow(ostream& file, const Node& node) {
-    file.write(reinterpret_cast<const char*>(node.data()), ROW_BYTES);
+    file.write(reinterpret_cast<const char*>(node.data()), NODE_BYTES);
 
     if (!file) {
         throw runtime_error("Cannot write index row");
@@ -40,20 +38,20 @@ Node emptyNode(int type) {
     return node;
 }
 
-Node readNode(istream& file, int index) {
-    checkIndex(file, index);
+Node readNode(istream& file, int nodeIndex) {
+    checkIndex(file, nodeIndex);
     Node node;
-    file.seekg(index * ROW_BYTES, ios::beg);
-    file.read(reinterpret_cast<char*>(node.data()), ROW_BYTES);
+    file.seekg(nodeIndex * NODE_BYTES, ios::beg);
+    file.read(reinterpret_cast<char*>(node.data()), NODE_BYTES);
     if (!file) {
         throw runtime_error("Cannot read index row");
     }
     return node;
 }
 
-void writeNode(fstream& file, int index, const Node& node) {
-    checkIndex(file, index);
-    file.seekp(index * ROW_BYTES, ios::beg);
+void writeNode(fstream& file, int nodeIndex, const Node& node) {
+    checkIndex(file, nodeIndex);
+    file.seekp(nodeIndex * NODE_BYTES, ios::beg);
     writeRow(file, node);
     file.flush();
     if (!file) {
@@ -85,92 +83,110 @@ int allocateNode(fstream& file, int type) {
         throw invalid_argument("Invalid node type");
     }
     Node header = readNode(file, 0);
-    int index = header[1];
-    if (index == -1) {
+    int nodeIndex = header[1];
+    if (nodeIndex == -1) {
         return -1;
     }
-    Node current = readNode(file, index);
-    if (index == 0 || current[0] != FREE) {
+    Node freeNode = readNode(file, nodeIndex);
+    if (nodeIndex == 0 || freeNode[0] != FREE) {
         throw runtime_error("Invalid free list");
     }
-    header[1] = current[1];
-    writeNode(file, index, emptyNode(type));
+    header[1] = freeNode[1];
+    writeNode(file, nodeIndex, emptyNode(type));
     writeNode(file, 0, header);
-    return index;
+    return nodeIndex;
 }
 
-using Record = pair<int, int>;
-using Records = vector<Record>;
+// A leaf points to records in the data file.
+struct Record {
+    int key;
+    int byteOffset;
+};
 
-static Records leafRecords(const Node& leaf) {
+static vector<Record> leafRecords(const Node& leaf) {
     if (leaf[0] != LEAF) {
         throw runtime_error("Expected a leaf");
     }
-    Records records;
-    for (int i = 1; i <= 2 * CAPACITY && leaf[i] != -1; i += 2) {
-        records.emplace_back(leaf[i], leaf[i + 1]);
+
+    vector<Record> records;
+    for (int i = 1; i < NODE_SIZE && leaf[i] != -1; i += 2) {
+        records.push_back({leaf[i], leaf[i + 1]});
     }
     return records;
 }
 
-static Node makeLeaf(const Records& records, int first, int end) {
-    if (end - first > CAPACITY) {
+static Node makeLeaf(const vector<Record>& records, int start, int end) {
+    if (end - start > CAPACITY) {
         throw runtime_error("Leaf overflow");
     }
+
     Node leaf = emptyNode(LEAF);
     int slot = 1;
-    for (int i = first; i < end; ++i) {
-        leaf[slot++] = records[i].first;
-        leaf[slot++] = records[i].second;
+    for (int i = start; i < end; ++i) {
+        leaf[slot] = records[i].key;
+        leaf[slot + 1] = records[i].byteOffset;
+        slot += 2;
     }
     return leaf;
 }
 
-static bool redistribute(fstream& file, const vector<int>& path, Records& records) {
-    // A root leaf has no siblings.
+static bool redistribute(fstream& file, const vector<int>& path, vector<Record>& records) {
     if (path.size() < 2) {
-        return false;
+        return false;  // The root has no siblings.
     }
-    Node parent = readNode(file, path[path.size() - 2]);
-    int slot = 2;
-    while (slot <= 2 * CAPACITY && parent[slot] != path.back()) {
-        slot += 2;
+
+    int leafIndex = path.back();
+    int parentIndex = path[path.size() - 2];
+    Node parent = readNode(file, parentIndex);
+
+    // Child indices are in slots 2, 4, 6, 8 and 10.
+    int childSlot = 2;
+    while (childSlot < NODE_SIZE && parent[childSlot] != leafIndex) {
+        childSlot += 2;
     }
-    if (slot > 2 * CAPACITY) {
+    if (childSlot >= NODE_SIZE) {
         throw runtime_error("Leaf missing from parent");
     }
 
-    // Check the left sibling first, then the right sibling in the same parent.
-    for (int side : {-2, 2}) {
-        int adjacent = slot + side;
-        if (adjacent < 2 || adjacent > 2 * CAPACITY || parent[adjacent] == -1) {
+    // Try the left sibling first, then the right one.
+    for (int siblingSlot : {childSlot - 2, childSlot + 2}) {
+        if (siblingSlot < 2 || siblingSlot >= NODE_SIZE) {
             continue;
         }
-        int siblingIndex = parent[adjacent];
-        Records sibling = leafRecords(readNode(file, siblingIndex));
-        if (sibling.size() == CAPACITY) {
+        int siblingIndex = parent[siblingSlot];
+        if (siblingIndex == -1) {
             continue;
         }
 
-        if (side < 0) {
-            sibling.push_back(records.front());
+        Node sibling = readNode(file, siblingIndex);
+        vector<Record> siblingRecords = leafRecords(sibling);
+        if (siblingRecords.size() == CAPACITY) {
+            continue;
+        }
+
+        if (siblingSlot < childSlot) {
+            siblingRecords.push_back(records.front());
             records.erase(records.begin());
         } else {
-            sibling.insert(sibling.begin(), records.back());
+            siblingRecords.insert(siblingRecords.begin(), records.back());
             records.pop_back();
         }
-        writeNode(file, siblingIndex, makeLeaf(sibling, 0, int(sibling.size())));
-        writeNode(file, path.back(), makeLeaf(records, 0, CAPACITY));
+
+        Node updatedSibling = makeLeaf(siblingRecords, 0, siblingRecords.size());
+        Node updatedLeaf = makeLeaf(records, 0, records.size());
+        writeNode(file, siblingIndex, updatedSibling);
+        writeNode(file, leafIndex, updatedLeaf);
         updateParents(file, path);
         return true;
     }
     return false;
 }
 
-int InsertNewRecordAtIndex(string filename, int Key, int ByteOffset) {
-    if (Key == -1 || ByteOffset == -1) {
+int InsertNewRecordAtIndex(string filename, int key, int byteOffset) {
+    if (key == -1 || byteOffset == -1) {
         return -1;
     }
+
     fstream file(filename, ios::binary | ios::in | ios::out);
     if (!file) {
         throw runtime_error("Cannot open index");
@@ -178,42 +194,57 @@ int InsertNewRecordAtIndex(string filename, int Key, int ByteOffset) {
     if (nodeCount(file) <= ROOT) {
         return -1;
     }
-    if (readNode(file, ROOT)[0] == FREE && allocateNode(file) != ROOT) {
-        return -1;
+
+    // The first insertion turns node 1 into a leaf.
+    Node root = readNode(file, ROOT);
+    if (root[0] == FREE) {
+        int rootIndex = allocateNode(file);
+        if (rootIndex != ROOT) {
+            return -1;
+        }
     }
 
     vector<int> path;
-    int index = findLeaf(file, Key, path);
-    if (index < ROOT) {
+    int leafIndex = findLeaf(file, key, path);
+    if (leafIndex < ROOT) {
         throw runtime_error("Missing leaf");
     }
-    Records records = leafRecords(readNode(file, index));
-    auto pos = records.begin();
-    while (pos != records.end() && pos->first < Key) {
-        ++pos;
+    Node leaf = readNode(file, leafIndex);
+    vector<Record> records = leafRecords(leaf);
+
+    // Keep the keys sorted and reject duplicates.
+    int position = 0;
+    int count = records.size();
+    while (position < count && records[position].key < key) {
+        ++position;
     }
-    if (pos != records.end() && pos->first == Key) {
+    if (position < count && records[position].key == key) {
         return -1;
     }
-    records.emplace(pos, Key, ByteOffset);
 
-    int count = int(records.size());
+    Record newRecord = {key, byteOffset};
+    records.insert(records.begin() + position, newRecord);
+    ++count;
+
     if (count <= CAPACITY) {
-        writeNode(file, index, makeLeaf(records, 0, count));
+        Node updatedLeaf = makeLeaf(records, 0, count);
+        writeNode(file, leafIndex, updatedLeaf);
         updateParents(file, path);
-        return index;
+        return leafIndex;
     }
 
+    // Split only if neither sibling has room.
     if (!redistribute(file, path, records)) {
-        // Keep both halves in memory until the full split chain fits.
-        Node left = makeLeaf(records, 0, count / 2);
-        Node right = makeLeaf(records, count / 2, count);
+        int middle = count / 2;
+        Node left = makeLeaf(records, 0, middle);
+        Node right = makeLeaf(records, middle, count);
         if (!splitLeafAndUpdate(file, path, left, right)) {
             return -1;
         }
     }
-    // The inserted key may have moved to a sibling or a new child.
-    return findLeaf(file, Key, path);
+
+    // The new record may have moved to another leaf.
+    return findLeaf(file, key, path);
 }
 
 void DisplayIndexFileContent(string filename) {
@@ -225,15 +256,15 @@ void DisplayIndexFileContent(string filename) {
     for (int i = 0; i < count; ++i) {
         Node row = readNode(file, i);
         cout << row[0];
-        for (int j = 1; j <= 2 * CAPACITY; ++j) {
+        for (int j = 1; j < NODE_SIZE; ++j) {
             cout << ' ' << row[j];
         }
         cout << '\n';
     }
 }
 
-int SearchARecord(string filename, int RecordID) {
-    if (RecordID == -1) {
+int SearchARecord(string filename, int recordId) {
+    if (recordId == -1) {
         return -1;
     }
     ifstream file(filename, ios::binary);
@@ -245,19 +276,19 @@ int SearchARecord(string filename, int RecordID) {
     }
 
     vector<int> path;
-    int index = findLeaf(file, RecordID, path);
-    if (index < ROOT) {
+    int leafIndex = findLeaf(file, recordId, path);
+    if (leafIndex < ROOT) {
         return -1;
     }
-    Node leaf = readNode(file, index);
+    Node leaf = readNode(file, leafIndex);
     if (leaf[0] != LEAF) {
         throw runtime_error("Expected a leaf");
     }
-    for (int j = 1; j <= 2 * CAPACITY; j += 2) {
-        if (leaf[j] == -1 || leaf[j] > RecordID) {
+    for (int j = 1; j < NODE_SIZE; j += 2) {
+        if (leaf[j] == -1 || leaf[j] > recordId) {
             break;
         }
-        if (leaf[j] == RecordID) {
+        if (leaf[j] == recordId) {
             return leaf[j + 1];
         }
     }

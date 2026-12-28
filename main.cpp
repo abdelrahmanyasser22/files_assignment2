@@ -1,7 +1,6 @@
 #include "index.h"
 #include <exception>
 #include <iostream>
-#include <limits>
 
 using namespace std;
 
@@ -16,7 +15,8 @@ static bool readNumber(const string& prompt, int& value) {
         }
 
         cin.clear();
-        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        string invalidInput;
+        getline(cin, invalidInput);
         cout << "Please enter an integer.\n";
     }
 }
@@ -41,23 +41,23 @@ int main() {
             continue;
         }
 
-        bool exists = ifstream(filename, ios::binary).good();
-        if (!exists && choice != 1) {
+        bool fileExists = ifstream(filename, ios::binary).good();
+        if (!fileExists && choice != 1) {
             cout << "Create the index first using option 1.\n";
             continue;
         }
 
         try {
             if (choice == 1) {
-                int count;
-                if (!readNumber("Number of nodes including node 0 (e.g. 10): ", count)) {
+                int numberOfNodes;
+                if (!readNumber("Number of nodes including node 0 (e.g. 10): ", numberOfNodes)) {
                     return 0;
                 }
-                if (count < 2) {
+                if (numberOfNodes < 2) {
                     cout << "Use at least 2 nodes for the header and root.\n";
                     continue;
                 }
-                if (exists) {
+                if (fileExists) {
                     cout << "Replace " << filename << " and erase its records? (y/n): ";
                     string answer;
                     if (!(cin >> answer)) {
@@ -67,18 +67,18 @@ int main() {
                         continue;
                     }
                 }
-                CreateIndexFileFile(filename, count);
-                cout << "Created " << filename << " with " << count << " nodes.\n";
+                CreateIndexFileFile(filename, numberOfNodes);
+                cout << "Created " << filename << " with " << numberOfNodes << " nodes.\n";
             } else if (choice == 2) {
-                int key, offset;
-                if (!readNumber("Key: ", key) || !readNumber("Byte offset: ", offset)) {
+                int key, byteOffset;
+                if (!readNumber("Key: ", key) || !readNumber("Byte offset: ", byteOffset)) {
                     return 0;
                 }
 
-                int node = InsertNewRecordAtIndex(filename, key, offset);
-                if (node != -1) {
-                    cout << "Inserted in node " << node << ".\n";
-                } else if (key == -1 || offset == -1) {
+                int leafIndex = InsertNewRecordAtIndex(filename, key, byteOffset);
+                if (leafIndex != -1) {
+                    cout << "Inserted in node " << leafIndex << ".\n";
+                } else if (key == -1 || byteOffset == -1) {
                     cout << "Cannot insert -1. It marks an empty slot.\n";
                 } else if (SearchARecord(filename, key) != -1) {
                     cout << "Key already exists.\n";
@@ -92,11 +92,11 @@ int main() {
                 if (!readNumber("Record ID: ", key)) {
                     return 0;
                 }
-                int offset = SearchARecord(filename, key);
-                if (offset == -1) {
+                int byteOffset = SearchARecord(filename, key);
+                if (byteOffset == -1) {
                     cout << "Record not found.\n";
                 } else {
-                    cout << "Byte offset: " << offset << '\n';
+                    cout << "Byte offset: " << byteOffset << '\n';
                 }
             }
         } catch (const exception& error) {

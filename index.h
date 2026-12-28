@@ -5,20 +5,25 @@
 #include <string>
 #include <vector>
 
-constexpr int FREE = -1, LEAF = 0, INTERNAL = 1;
-constexpr int ROOT = 1, CAPACITY = 5;
-using Node = std::array<int, 11>;
+const int FREE = -1;
+const int LEAF = 0;
+const int INTERNAL = 1;
+const int ROOT = 1;
+const int CAPACITY = 5;
+
+// A node stores its type followed by five (key, reference) pairs.
+const int NODE_SIZE = 1 + 2 * CAPACITY;
+using Node = std::array<int, NODE_SIZE>;
 static_assert(sizeof(int) == 4, "This index requires 4-byte integers");
 
 void CreateIndexFileFile(std::string filename, int numberOfRecords);
 void DisplayIndexFileContent(std::string filename);
-int SearchARecord(std::string filename, int RecordID);
-int InsertNewRecordAtIndex(std::string filename, int Key, int ByteOffset);
+int SearchARecord(std::string filename, int recordId);
+int InsertNewRecordAtIndex(std::string filename, int key, int byteOffset);
 
-// Open the file in binary mode for both reading and writing when modifying nodes.
 Node emptyNode(int type);
-Node readNode(std::istream& file, int index);
-void writeNode(std::fstream& file, int index, const Node& node);
+Node readNode(std::istream& file, int nodeIndex);
+void writeNode(std::fstream& file, int nodeIndex, const Node& node);
 int allocateNode(std::fstream& file, int type = LEAF);
 
 // The path includes the root and the destination leaf.
