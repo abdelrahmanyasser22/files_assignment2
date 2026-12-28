@@ -1,26 +1,30 @@
 #pragma once
+
 #include <array>
 #include <fstream>
 #include <string>
 #include <vector>
-using namespace std;
 
-constexpr int FREE = -1, LEAF = 0, INTERNAL = 1;
-constexpr int ROOT = 1, CAPACITY = 5;
-using Node =array<int,11>;
+const int FREE = -1;
+const int LEAF = 0;
+const int INTERNAL = 1;
+const int ROOT = 1;
+const int CAPACITY = 5;
+
+// A node stores its type followed by five (key, reference) pairs.
+const int NODE_SIZE = 1 + 2 * CAPACITY;
+using Node = std::array<int, NODE_SIZE>;
 static_assert(sizeof(int) == 4, "This index requires 4-byte integers");
 
-void CreateIndexFileFile(string filename, int numberOfRecords);
-void DisplayIndexFileContent(string filename);
-int SearchARecord(string filename, int RecordID);
-int InsertNewRecordAtIndex(string filename, int Key, int ByteOffset); // Person 2
+void CreateIndexFileFile(std::string filename, int numberOfRecords);
+void DisplayIndexFileContent(std::string filename);
+int SearchARecord(std::string filename, int recordId);
+int InsertNewRecordAtIndex(std::string filename, int key, int byteOffset);
 
-// Use a binary stream opened for both input and output for modifications.
 Node emptyNode(int type);
-Node readNode(istream& file, int index);
-void writeNode(fstream& file, int index, const Node& node);
-int allocateNode(fstream& file, int type = LEAF);
+Node readNode(std::istream& file, int nodeIndex);
+void writeNode(std::fstream& file, int nodeIndex, const Node& node);
+int allocateNode(std::fstream& file, int type = LEAF);
 
-// Person 3 replaces the sample implementation. Include the leaf in the path.
-// For a key above all maxima, descend into the last child for insertion.
-int findLeaf(istream& file, int key,vector<int>& path);
+// The path includes the root and the destination leaf.
+int findLeaf(std::istream& file, int key, std::vector<int>& path);

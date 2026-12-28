@@ -1,14 +1,8 @@
 #pragma once
+
 #include "index.h"
 
-void updateParents(
-    fstream& file,
-    const vector<int>& path
-);
-
-bool splitLeafAndUpdate(
-    fstream& file,
-    const vector<int>& path,
-    const Node& left,
-    const Node& right
-);
+// A split adds a new right sibling. Otherwise only the maximum keys change.
+void updateParents(std::fstream& file, const std::vector<int>& path, int rightSiblingIndex = -1);
+bool splitLeafAndUpdate(std::fstream& file, const std::vector<int>& path,
+                        const Node& left, const Node& right);
